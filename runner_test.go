@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/smarty/gunit"
 	"github.com/smarty/gunit/assert/should"
@@ -119,6 +121,31 @@ func (this *Fixture) TestReload() {
 	this.So(task2.closed.Load(), should.Equal, 1)
 	this.So(this.runnerLog.history, should.ContainSubstring, "|[INFO] Pending task [1] has arrived at a ready state.|\n")
 	this.So(this.runnerLog.history, should.ContainSubstring, "|[INFO] Shutting down previous task.|\n")
+}
+func (this *Fixture) TestReload_FinishedTaskIsReleasedWhileRunnerContinues() {
+	created := make(chan weak.Pointer[TaskForTests], 2)
+	runner := this.NewRunner(Options.TaskFactory(func(id int, ready func(bool)) Task {
+		task := NewTaskForTests(NewTestLogger(this.T(), "TASK"), prepared())
+		task.identify(id, ready)
+		created <- weak.Make(task)
+		return task
+	}))
+	wait := prepareWaiter(load(runner.Listen))
+
+	finished := <-created
+	runner.Reload()
+	running := <-created
+
+	finishedIsReleased := eventually(delay()*10, func() bool {
+		runtime.GC()
+		return finished.Value() == nil
+	})
+	runningIsRetained := running.Value() != nil
+	_ = runner.Close()
+	wait()
+
+	this.So(finishedIsReleased, should.BeTrue)
+	this.So(runningIsRetained, should.BeTrue)
 }
 func (this *Fixture) TestSubsequentTaskFailsReadinessCheck_ClosedImmediately_PreviousTaskContinues() {
 	task1 := NewTaskForTests(NewTestLogger(this.T(), "TASK-1"), prepared())
