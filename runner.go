@@ -54,11 +54,11 @@ func (this *defaultRunner) initializeNextTask() (taskWaiter func()) {
 		return nil
 	}
 
-	readinessContext, stopWaitingForReadiness := context.WithTimeout(this.context, this.readinessTimeout)
+	ctx, release := context.WithTimeout(this.context, this.readinessTimeout)
 	err := task.Initialize(this.parentContext)
 	if err != nil {
 		this.error("Unable to initialize task [%d]: %s", id, err)
-		stopWaitingForReadiness()
+		release()
 		closeResource(task)
 		return nil
 	}
@@ -67,20 +67,20 @@ func (this *defaultRunner) initializeNextTask() (taskWaiter func()) {
 	newer := newClosedOnce(task) // prevent data races by NOT passing this.task to goroutine functions below
 	this.id++
 	this.task = newer
-	taskContext, cancelTaskContext := context.WithCancel(this.context)
 
 	return prepareWaiter(load(
-		func() {
-			defer cancelTaskContext()
-			defer stopWaitingForReadiness()
-			task.Listen()
-			this.logger.Printf("[INFO] Task [%d] is finished.", id)
-		},
-		func() { defer closeResource(newer); <-taskContext.Done() },
+		func() { defer release(); task.Listen(); this.logger.Printf("[INFO] Task [%d] is finished.", id) },
 		func() {
 			select {
-			case <-readinessContext.Done():
-				if deadline, _ := readinessContext.Deadline(); deadline.Before(this.now().UTC()) {
+			case <-this.context.Done():
+				closeResource(newer)
+			case <-newer.closed:
+			}
+		},
+		func() {
+			select {
+			case <-ctx.Done():
+				if deadline, _ := ctx.Deadline(); deadline.Before(this.now().UTC()) {
 					this.error("Pending task [%d] failed to report readiness before configured timeout of [%s].", id, this.readinessTimeout)
 				}
 				this.infoIf(id > 0, "Continuing with previous task.")

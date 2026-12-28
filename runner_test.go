@@ -147,6 +147,41 @@ func (this *Fixture) TestReload_FinishedTaskIsReleasedWhileRunnerContinues() {
 	this.So(finishedIsReleased, should.BeTrue)
 	this.So(runningIsRetained, should.BeTrue)
 }
+func (this *Fixture) TestReadyTaskReturnsFromListenEarly_NotClosedUntilReload() {
+	early := &EarlyReturningTask{
+		TaskForTests:     NewTaskForTests(NewTestLogger(this.T(), "TASK-1"), prepared()),
+		returnFromListen: make(chan struct{}),
+	}
+	replacement := NewTaskForTests(NewTestLogger(this.T(), "TASK-2"), prepared())
+	runner := this.NewRunner(Options.TaskFactory(func(id int, ready func(bool)) Task {
+		if id == 0 {
+			early.identify(id, ready)
+			return early
+		}
+		replacement.identify(id, ready)
+		return replacement
+	}))
+	wait := prepareWaiter(load(runner.Listen))
+
+	becameReady := eventually(delay()*10, func() bool { return this.runnerLog.contains("Pending task [0] has arrived at a ready state.") })
+	close(early.returnFromListen)
+	returned := eventually(delay()*10, func() bool { return this.runnerLog.contains("Task [0] is finished.") })
+	time.Sleep(delay())
+	closedBeforeReload := early.closed.Load()
+
+	runner.Reload()
+	closedByReload := eventually(delay()*10, func() bool { return early.closed.Load() == 1 })
+	replacementClosedByReload := replacement.closed.Load()
+	_ = runner.Close()
+	wait()
+
+	this.So(becameReady, should.BeTrue)
+	this.So(returned, should.BeTrue)
+	this.So(closedBeforeReload, should.Equal, 0)
+	this.So(closedByReload, should.BeTrue)
+	this.So(replacementClosedByReload, should.Equal, 0)
+	this.So(early.closed.Load(), should.Equal, 1)
+}
 func (this *Fixture) TestSubsequentTaskFailsReadinessCheck_ClosedImmediately_PreviousTaskContinues() {
 	task1 := NewTaskForTests(NewTestLogger(this.T(), "TASK-1"), prepared())
 	task2 := NewTaskForTests(NewTestLogger(this.T(), "TASK-2"), unprepared())

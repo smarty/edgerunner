@@ -65,6 +65,16 @@ func (this *TaskForTests) Close() error {
 	return nil
 }
 
+type EarlyReturningTask struct {
+	*TaskForTests
+	returnFromListen chan struct{}
+}
+
+func (this *EarlyReturningTask) Listen() {
+	<-this.returnFromListen
+	this.listened.Add(1)
+}
+
 var (
 	prepared      = func() *bool { a := true; return &a }
 	unprepared    = func() *bool { a := false; return &a }
