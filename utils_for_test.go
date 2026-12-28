@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +31,11 @@ func (this *TestLogger) Printf(format string, args ...any) {
 	clock := fmt.Sprintf("%-12s", time.Now().Format("15:04:05.999"))
 	format = fmt.Sprintf("%s %s %s (%s:%d)", clock, this.prefix, format, file, line)
 	this.Log(fmt.Sprintf(format, args...))
+}
+func (this *TestLogger) contains(message string) bool {
+	this.lock.Lock()
+	defer this.lock.Unlock()
+	return strings.Contains(this.history, message)
 }
 
 // eventually polls condition until it holds or the timeout elapses. It

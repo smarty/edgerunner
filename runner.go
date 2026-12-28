@@ -70,7 +70,13 @@ func (this *defaultRunner) initializeNextTask() (taskWaiter func()) {
 
 	return prepareWaiter(load(
 		func() { defer release(); task.Listen(); this.logger.Printf("[INFO] Task [%d] is finished.", id) },
-		func() { defer closeResource(newer); <-this.context.Done() },
+		func() {
+			select {
+			case <-this.context.Done():
+				closeResource(newer)
+			case <-newer.closed:
+			}
+		},
 		func() {
 			select {
 			case <-ctx.Done():
